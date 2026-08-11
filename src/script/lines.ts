@@ -1,8 +1,13 @@
+
 /**
  * Natural phone script — short, spoken English, not brochure copy.
  * Flow: how_are_you → pitch → coverage gates → transfer.
  */
 
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { z } from "zod";
 import type { LeadVars } from "../config.js";
 
 export type GateStep =
@@ -82,6 +87,12 @@ export const SCRIPT = {
   areYouThere: "Hello? Are you still there?",
 
   silenceHangup: "Looks like I lost you — I'll hang up. Bye.",
+
+  /** Abusive caller — end immediately, no further script attempts. */
+  hostileEnd: "No problem — I'll let you go. Take care.",
+
+  /** Caller never lands on a clear answer after repeated attempts — stop looping, end politely. */
+  tooManyUnclear: "I'm not getting a clear answer, so I'll let you go for now — thanks for your time. Bye.",
 } as const;
 
 /** Short acks into the pitch — no double "glad / glad". */
@@ -96,62 +107,73 @@ export const RAPPORT = {
   fallback: "Thanks for picking up.",
 } as const;
 
-export const REBUTTALS = {
-  not_interested:
-    "Totally get it — we only call to see if folks without Medicare, Medicaid, or work insurance can get that free ACA subsidy.",
+/**
+ * Rebuttal wording lives in content/rebuttals.json, not here — the client's
+ * team can edit that file (add/reword phrasings) without touching any
+ * TypeScript. This schema pins down which keys are required and validates
+ * the file at startup, so a bad edit fails loudly at boot instead of
+ * silently breaking a rebuttal mid-call.
+ *
+ * Each entry is one or more phrasings of the same approved rebuttal.
+ * Variant [0] is the exact client-approved wording, always used the first
+ * time an objection comes up. If the same objection repeats later in the
+ * same call, pickRebuttal() steps to the next variant so the bot doesn't
+ * read back the identical sentence verbatim. Compliance-critical lines
+ * (dnc / disqualification) intentionally have only one variant — no
+ * wording risk on those.
+ */
+const RebuttalsSchema = z.object({
+  not_interested: z.array(z.string().min(1)).min(1),
+  dnc: z.array(z.string().min(1)).min(1),
+  pricing: z.array(z.string().min(1)).min(1),
+  has_aca: z.array(z.string().min(1)).min(1),
+  who_calling: z.array(z.string().min(1)).min(1),
+  why_calling: z.array(z.string().min(1)).min(1),
+  what_is_this: z.array(z.string().min(1)).min(1),
+  how_got_number: z.array(z.string().min(1)).min(1),
+  wrong_person: z.array(z.string().min(1)).min(1),
+  has_medicare: z.array(z.string().min(1)).min(1),
+  has_medicaid: z.array(z.string().min(1)).min(1),
+  has_work_insurance: z.array(z.string().min(1)).min(1),
+  scam_or_legit: z.array(z.string().min(1)).min(1),
+  privacy_pushback: z.array(z.string().min(1)).min(1),
+  already_covered: z.array(z.string().min(1)).min(1),
+  maybe: z.array(z.string().min(1)).min(1),
+  busy_gate: z.array(z.string().min(1)).min(1),
+  frustrated_calls: z.array(z.string().min(1)).min(1),
+  want_hangup: z.array(z.string().min(1)).min(1),
+});
 
-  dnc: "Okay — I'll put you on our do-not-call list. You won't hear from us again.",
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REBUTTALS_FILE = path.join(__dirname, "content", "rebuttals.json");
 
-  pricing:
-    "Yeah I can't quote prices — that's between you and the licensed agent. Don't want to get it wrong.",
+function loadRebuttals(): z.infer<typeof RebuttalsSchema> {
+  const raw = fs.readFileSync(REBUTTALS_FILE, "utf8");
+  const result = RebuttalsSchema.safeParse(JSON.parse(raw));
+  if (!result.success) {
+    throw new Error(
+      `Invalid rebuttals.json — fix the content before starting the bot:\n${result.error.message}`,
+    );
+  }
+  return result.data;
+}
 
-  has_aca:
-    "Gotcha. Sometimes new help drops and people aren't getting it yet — worth a thirty-second check.",
+export const REBUTTALS = loadRebuttals();
 
-  who_calling:
-    "It's #Rep# with Americas Health — just a quick eligibility check.",
-
-  why_calling:
-    "Just checking if you qualify for that free ACA health subsidy.",
-
-  what_is_this:
-    "Sorry — I mean a free health insurance subsidy through the Affordable Care Act, people also call it Obamacare. It's for folks who don't already have Medicare, Medicaid, or work coverage.",
-
-  how_got_number:
-    "Your info came through as maybe eligible — I'm just confirming a couple yes-or-no things.",
-
-  wrong_person:
-    "Oh — if you're not #FirstName#, my bad. Real quick before I go: do you have Medicare, Medicaid, or work insurance?",
-
-  has_medicare:
-    "Okay, if you've got Medicare this one's not the right fit. Thanks anyway.",
-
-  has_medicaid:
-    "Okay, if you've got Medicaid this one's not the right fit. Thanks anyway.",
-
-  has_work_insurance:
-    "Okay, if you've got work insurance this one's not the right fit. Thanks anyway.",
-
-  scam_or_legit:
-    "Fair question — it's a recorded eligibility check for the ACA subsidy. Anything private goes to a licensed agent, not me.",
-
-  privacy_pushback:
-    "Yeah that's fair — I'm not asking for Social or bank stuff. Just yes or no so we know if you're even in the ballpark.",
-
-  already_covered:
-    "Yep, sorry — I just need a clear yes or no on this one.",
-
-  maybe:
-    "All good if you're unsure — ballpark yes or no is fine.",
-
-  busy_gate: "No worries — super quick, just yes or no:",
-
-  frustrated_calls:
-    "I get it — I'll keep it short. One yes-or-no and I'll get out of your hair.",
-
-  want_hangup:
-    "No problem. If you wanna bail that's fine — or I can finish in like twenty seconds.",
-} as const;
+/**
+ * Picks the wording for the nth time this rebuttal key has come up in a call
+ * (0 = first time, uses the approved wording). Clamps to the last variant
+ * once they run out rather than looping back to repeat an earlier one.
+ */
+export function pickRebuttal(
+  key: keyof typeof REBUTTALS,
+  useIndex: number,
+  vars: LeadVars,
+): string {
+  const variants = REBUTTALS[key];
+  const idx = Math.min(useIndex, variants.length - 1);
+  return fill(variants[idx], vars);
+}
 
 export function fullLine(step: GateStep, vars: LeadVars): string {
   switch (step) {
@@ -172,7 +194,7 @@ export function fullLine(step: GateStep, vars: LeadVars): string {
     case "disqualified":
       return SCRIPT.disqualified;
     case "dnc":
-      return REBUTTALS.dnc;
+      return REBUTTALS.dnc[0];
     default:
       return SCRIPT.goodbye;
   }

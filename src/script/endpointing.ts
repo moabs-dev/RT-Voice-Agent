@@ -1,3 +1,4 @@
+
 /**
  * Per-step endpointing profiles.
  */
@@ -110,6 +111,23 @@ export const BARGE_IN = {
   minConfidence: 0.55,
   backchannelMaxWords: 2,
   cooldownMs: 400,
+  /** Voice activity alone can cut a normal line short. */
+  minWords: 0,
+} as const;
+
+/**
+ * Stricter thresholds for lines that must actually be heard in full — chiefly
+ * the "call's recorded" disclosure and the transfer hand-off. A cough or one
+ * stray syllable clears the normal bar at 280ms; here the caller has to
+ * genuinely be talking (longer, clearer, at least two recognized words)
+ * before we cut the line off.
+ */
+export const PROTECTED_BARGE_IN = {
+  minSpeechMs: 900,
+  minConfidence: 0.75,
+  backchannelMaxWords: 2,
+  cooldownMs: 400,
+  minWords: 2,
 } as const;
 
 export const BACKCHANNELS = new Set([

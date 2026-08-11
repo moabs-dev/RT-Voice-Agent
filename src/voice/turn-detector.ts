@@ -1,3 +1,4 @@
+
 /**
  * Turn detector — the latency / "robotic feel" control surface.
  *
@@ -9,6 +10,7 @@
 import {
   BACKCHANNELS,
   BARGE_IN,
+  PROTECTED_BARGE_IN,
   type EndpointProfile,
 } from "../script/endpointing.js";
 
@@ -73,6 +75,7 @@ export class TurnDetector {
   private speechStartedAt: number | null = null;
   private lastBargeAt = 0;
   private sawSpeechFinal = false;
+  private protectedLine = false;
   private opts: TurnDetectorOpts;
 
   constructor(opts: TurnDetectorOpts) {
@@ -82,6 +85,11 @@ export class TurnDetector {
 
   setProfile(profile: EndpointProfile): void {
     this.profile = profile;
+  }
+
+  /** Raise the barge-in bar while a must-be-heard line (e.g. the recorded disclosure) plays. */
+  setProtected(on: boolean): void {
+    this.protectedLine = on;
   }
 
   resetForNewTurn(): void {
@@ -199,13 +207,25 @@ export class TurnDetector {
     if (!this.opts.isAgentSpeaking()) return;
     if (!this.opts.onBargeIn) return;
 
+    const cfg = this.protectedLine ? PROTECTED_BARGE_IN : BARGE_IN;
+
     const now = Date.now();
-    if (now - this.lastBargeAt < BARGE_IN.cooldownMs) return;
+    if (now - this.lastBargeAt < cfg.cooldownMs) return;
 
     const started = this.speechStartedAt ?? now;
-    if (now - started < BARGE_IN.minSpeechMs) return;
+    if (now - started < cfg.minSpeechMs) return;
 
-    if (conf < BARGE_IN.minConfidence) return;
+    if (conf < cfg.minConfidence) return;
+
+    // On a protected line, bare voice activity (cough, throat-clear, one stray
+    // syllable) must not cut it off — require real recognized words.
+    if (cfg.minWords > 0) {
+      const words = normalize(partial).split(" ").filter(Boolean);
+      if (words.length < cfg.minWords) {
+        this.opts.log?.("barge_ignore_protected", { partial, words: words.length });
+        return;
+      }
+    }
 
     // Don't kill TTS for pure "uh-huh" while bot is mid-script line
     if (partial && isBackchannel(partial)) {

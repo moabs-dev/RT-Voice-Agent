@@ -2,7 +2,7 @@
  * One browser demo session: mic → STT → turn detector → gate → streaming TTS.
  */
 
-import { SCRIPT, STEP_LABELS } from "../script/lines.js";
+import { STEP_LABELS } from "../script/lines.js";
 import type { WebSocket } from "ws";
 import { demoLead } from "../config.js";
 import { GateEngine } from "../gate/engine.js";
@@ -15,6 +15,22 @@ type ClientMsg = { type: "start" } | { type: "stop" } | { type: "playback_done" 
 
 /** No user reply after bot finishes → nudge, then hang up. */
 const RESPONSE_WAIT_MS = 5_000;
+
+/**
+ * Small human-like beat before replying to something the caller said.
+ * With TTS cache hits now near-instant, replying with zero gap read as
+ * unnervingly fast/robotic — real conversational turn-taking has this pause.
+ */
+const THINK_PAUSE_MIN_MS = 50;
+const THINK_PAUSE_MAX_MS = 100;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function humanPauseMs(): number {
+  return THINK_PAUSE_MIN_MS + Math.floor(Math.random() * (THINK_PAUSE_MAX_MS - THINK_PAUSE_MIN_MS));
+}
 
 function send(ws: WebSocket, obj: unknown): void {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj));
@@ -97,13 +113,9 @@ export class DemoSession {
       throw e;
     }
 
-    // Warm opening + common short Qs while UI gets ready (cuts first-reply lag)
+    // Full script is pre-warmed once at server boot (see voice/prewarm.ts),
+    // so the opening line is already a cache hit by the time we speak it here.
     const open = this.gate.openingLine();
-    void this.tts.warm(open.say);
-    void this.tts.warm("Have you gotten that free health subsidy yet?");
-    void this.tts.warm("I'm good, thanks.");
-    void this.tts.warm(SCRIPT.areYouThere);
-    void this.tts.warm(SCRIPT.silenceHangup);
 
     send(this.ws, {
       type: "ready",
@@ -250,6 +262,8 @@ export class DemoSession {
       log("decide_ms", { ms: decideMs, step: action.step, intent: action.intent });
 
       if (myGen !== this.gen) return;
+      await sleep(humanPauseMs());
+      if (myGen !== this.gen) return;
       const speakPromise = this.speakAction(action);
 
       const qa = evaluateTurn({
@@ -297,11 +311,14 @@ export class DemoSession {
     endpoint: import("../script/endpointing.js").EndpointProfile;
     transfer?: boolean;
     end?: boolean;
+    tone: import("./tts.js").VoiceTone;
+    protectedSpeech?: boolean;
   }): Promise<void> {
     const myGen = this.gen;
     this.clearSilenceTimer();
     this.awaitingReply = false;
     this.turns?.setProfile(action.endpoint);
+    this.turns?.setProtected(Boolean(action.protectedSpeech));
     await this.stt?.updateProfile(action.endpoint);
 
     send(this.ws, {
@@ -319,22 +336,34 @@ export class DemoSession {
     });
 
     this.clientPlaying = true;
-    await this.tts.speak(action.say, {
-      onPcm: (pcm) => {
-        if (myGen !== this.gen) return;
-        if (this.ws.readyState === this.ws.OPEN) this.ws.send(pcm);
+    await this.tts.speak(
+      action.say,
+      {
+        onPcm: (pcm) => {
+          if (myGen !== this.gen) return;
+          if (this.ws.readyState === this.ws.OPEN) this.ws.send(pcm);
+        },
+        onDone: () => {
+          if (myGen !== this.gen) return;
+          send(this.ws, { type: "bot_done" });
+          // Playback may still be draining in the browser
+        },
+        onError: (e) => {
+          this.clientPlaying = false;
+          log("tts_error", { message: e.message });
+          send(this.ws, { type: "error", message: `TTS: ${e.message}` });
+        },
       },
-      onDone: () => {
-        if (myGen !== this.gen) return;
-        send(this.ws, { type: "bot_done" });
-        // Playback may still be draining in the browser
-      },
-      onError: (e) => {
-        this.clientPlaying = false;
-        log("tts_error", { message: e.message });
-        send(this.ws, { type: "error", message: `TTS: ${e.message}` });
-      },
-    });
+      action.tone,
+    );
+
+    // Protection is per-line — the caller can freely interrupt whatever follows.
+    this.turns?.setProtected(false);
+
+    // A barge-in during this line already handled its own state (busy, gen,
+    // silence timer) — don't let this now-stale turn re-arm/override it, and
+    // don't declare a transfer/end complete for a line that got cut off.
+    if (myGen !== this.gen) return;
 
     if (action.transfer) {
       send(this.ws, {

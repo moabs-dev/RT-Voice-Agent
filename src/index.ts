@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { WebSocketServer } from "ws";
 import { env } from "./config.js";
 import { DemoSession } from "./voice/demo-session.js";
+import { prewarmScript } from "./voice/prewarm.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "..", "public");
@@ -49,4 +50,7 @@ server.listen(env.PORT, () => {
   console.log(`  Open http://localhost:${env.PORT}\n`);
   console.log(`  Click Start call, allow mic, talk naturally.`);
   console.log(`  Interrupt the bot anytime — playback should cut instantly.\n`);
+
+  // Runs in the background — server is already accepting calls while this warms up.
+  void prewarmScript();
 });

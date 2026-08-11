@@ -1,3 +1,4 @@
+
 /**
  * Fast local-first intent classifier.
  * Clarification intents are matched BEFORE greetings/mood to avoid wrong lead-ins.
@@ -37,6 +38,7 @@ export const IntentSchema = z.enum([
   "want_hangup",
   "maybe",
   "repeat",
+  "hostile",
   "ambiguous",
   "other",
 ]);
@@ -68,8 +70,20 @@ const client = new OpenAI({
   },
 });
 
+/**
+ * Not a full profanity filter — just enough to recognize an abusive caller
+ * and end the call gracefully instead of continuing to work a script on them.
+ * Checked before everything else, including DNC.
+ */
+const HOSTILE_RE =
+  /\b(fuck(ing|er)?|shit|asshole|bitch|bastard|screw you|piss off|go to hell|idiot|stupid (bot|company|call))\b/;
+
 export function tryLocalIntent(text: string, step: GateStep): ClassifyResult | null {
   const t = text.trim().toLowerCase().replace(/[^\w\s'-]/g, " ").replace(/\s+/g, " ");
+
+  if (HOSTILE_RE.test(t)) {
+    return { intent: "hostile", confidence: 0.95 };
+  }
 
   if (/\b(do not call|don't call|dont call|remove me|take me off|stop calling|dnc)\b/.test(t)) {
     return { intent: "dnc", confidence: 0.96 };
@@ -182,6 +196,19 @@ export function tryLocalIntent(text: string, step: GateStep): ClassifyResult | n
   if (/\b(i'?m busy|in a meeting|give me a (second|minute))\b/.test(t)) {
     return { intent: "busy", confidence: 0.88 };
   }
+  // "I don't have medicare" contains both "medicare" and "have" — without this
+  // check it would wrongly match the has_medicare pattern below (real bug
+  // caught via a live call: caller said "no, I don't have medicare" and the
+  // bot heard "has_medicare" and hung up on a qualified lead).
+  const COVERAGE_WORD = /\b(medicare|medicaid|marketplace|obamacare|obama care|\baca\b|exchange|work insurance|employer insurance|job insurance)\b/;
+  const NEGATES_COVERAGE =
+    /\b(don'?t|dont|do not|not|never|haven'?t|havent|no|without)\b[\s\w']*\b(have|got|carry|hold)\b/.test(t) &&
+    COVERAGE_WORD.test(t);
+
+  if (NEGATES_COVERAGE) {
+    return { intent: "no", confidence: 0.92 };
+  }
+
   if (/\b(medicare)\b/.test(t) && /\b(have|on|with|yes|i do)\b/.test(t)) {
     return { intent: "has_medicare", confidence: 0.9 };
   }
@@ -232,9 +259,30 @@ export function tryLocalIntent(text: string, step: GateStep): ClassifyResult | n
     }
   }
 
+  // "Mind if I connect you?" is a negative-polarity question — almost nobody
+  // answers it with a literal yes/no. "No, I don't mind" and "yeah I guess"
+  // are both consent, but the generic no/maybe rules below read them as a
+  // refusal / stall and would hang up on a caller who just agreed.
+  if (
+    step === "transfer_consent" &&
+    /\b(don'?t mind|dont mind|go ahead|sounds good|that'?s fine|thats fine|i guess|please do|connect me|transfer me)\b/.test(t) &&
+    !/\bi (do )?mind\b/.test(t)
+  ) {
+    return { intent: "ok", confidence: 0.9 };
+  }
+
   if (/\b(maybe|not sure|i think so|possibly|i guess|kind of|sort of)\b/.test(t)) {
     return { intent: "maybe", confidence: 0.88 };
   }
+
+  // A leading "yeah"/"correct"/"actually" is just a discourse marker — the verb
+  // phrase carries the real answer. Without this, "yeah, I don't have it" trips
+  // both the yes and no rules below and comes out ambiguous.
+  const strongNo =
+    /\b(i don'?t have|i do not have|i haven'?t|dont have|don'?t have (any|it|one|that|either|those)|none of (them|those|that))\b/.test(t);
+  const strongYes = /\b(i do have|i'?ve got|i have got|i already have|yes i do)\b/.test(t);
+  if (strongNo && !strongYes) return { intent: "no", confidence: 0.93 };
+  if (strongYes && !strongNo) return { intent: "yes", confidence: 0.93 };
 
   // Strict no — do NOT match bare "I don't …" (that caught "I don't know why…")
   const yes =
@@ -266,12 +314,29 @@ export function tryLocalIntent(text: string, step: GateStep): ClassifyResult | n
   return null;
 }
 
+/**
+ * Skips the OpenRouter round-trip entirely when we've already classified this
+ * exact (step, phrasing) pair before — real callers repeat a small set of
+ * ambiguous phrasings ("I don't know", "kind of", etc.) across many calls.
+ * Bounded size since it's just a latency cache, not a source of truth.
+ */
+const LLM_CACHE_MAX = 500;
+const llmCache = new Map<string, ClassifyResult>();
+
+function cacheKey(step: GateStep, transcript: string): string {
+  return `${step}::${transcript.trim().toLowerCase()}`;
+}
+
 export async function classifyIntent(
   transcript: string,
   step: GateStep,
 ): Promise<ClassifyResult> {
   const local = tryLocalIntent(transcript, step);
   if (local && local.confidence >= 0.8) return local;
+
+  const key = cacheKey(step, transcript);
+  const cached = llmCache.get(key);
+  if (cached) return cached;
 
   try {
     const res = await client.chat.completions.create({
@@ -286,13 +351,19 @@ export async function classifyIntent(
     });
     const raw = res.choices[0]?.message?.content ?? "{}";
     const parsed = JSON.parse(raw) as { intent?: string; confidence?: number };
-    return {
+    const result: ClassifyResult = {
       intent: IntentSchema.catch("ambiguous").parse(parsed.intent),
       confidence:
         typeof parsed.confidence === "number"
           ? Math.min(1, Math.max(0, parsed.confidence))
           : 0.5,
     };
+    if (llmCache.size >= LLM_CACHE_MAX) {
+      const oldest = llmCache.keys().next().value;
+      if (oldest !== undefined) llmCache.delete(oldest);
+    }
+    llmCache.set(key, result);
+    return result;
   } catch {
     return local ?? { intent: "ambiguous", confidence: 0.4 };
   }

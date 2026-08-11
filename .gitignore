@@ -3,6 +3,7 @@ dist/
 .env
 *.log
 logs/
+cache/
 .DS_Store
 .idea/
 .vscode/

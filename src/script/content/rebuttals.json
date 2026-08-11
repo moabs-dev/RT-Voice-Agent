@@ -1,0 +1,74 @@
+{
+  "not_interested": [
+    "Totally get it — we only call to see if folks without Medicare, Medicaid, or work insurance can get that free ACA subsidy.",
+    "I hear you — it's just a quick check for people without Medicare, Medicaid, or work coverage to see if they qualify for that ACA subsidy."
+  ],
+  "dnc": [
+    "Okay — I'll put you on our do-not-call list. You won't hear from us again."
+  ],
+  "pricing": [
+    "Yeah I can't quote prices — that's between you and the licensed agent. Don't want to get it wrong.",
+    "I'm not able to get into numbers myself — a licensed agent handles all of that so nothing gets misquoted."
+  ],
+  "has_aca": [
+    "Gotcha. Sometimes new help drops and people aren't getting it yet — worth a thirty-second check.",
+    "No worries — new subsidy amounts roll out pretty often, so it's worth a quick double check."
+  ],
+  "who_calling": [
+    "It's #Rep# with Americas Health — just a quick eligibility check.",
+    "Sorry — this is #Rep#, calling from Americas Health, just doing a quick eligibility check."
+  ],
+  "why_calling": [
+    "Just checking if you qualify for that free ACA health subsidy.",
+    "Just seeing if you qualify for that free ACA subsidy — takes less than a minute."
+  ],
+  "what_is_this": [
+    "Sorry — I mean a free health insurance subsidy through the Affordable Care Act, people also call it Obamacare. It's for folks who don't already have Medicare, Medicaid, or work coverage.",
+    "It's a free health insurance subsidy under the Affordable Care Act — some people call it Obamacare — just for folks without Medicare, Medicaid, or work coverage already."
+  ],
+  "how_got_number": [
+    "Your info came through as maybe eligible — I'm just confirming a couple yes-or-no things.",
+    "You came through as a possible match for this program — I'm just confirming a couple quick yes-or-no details."
+  ],
+  "wrong_person": [
+    "Oh — if you're not #FirstName#, my bad. Real quick before I go: do you have Medicare, Medicaid, or work insurance?",
+    "Got it — sorry about that. Just to wrap up: any Medicare, Medicaid, or work insurance on your end?"
+  ],
+  "has_medicare": [
+    "Okay, if you've got Medicare this one's not the right fit. Thanks anyway."
+  ],
+  "has_medicaid": [
+    "Okay, if you've got Medicaid this one's not the right fit. Thanks anyway."
+  ],
+  "has_work_insurance": [
+    "Okay, if you've got work insurance this one's not the right fit. Thanks anyway."
+  ],
+  "scam_or_legit": [
+    "Fair question — it's a recorded eligibility check for the ACA subsidy. Anything private goes to a licensed agent, not me.",
+    "Totally fair to ask — it's a recorded call for the ACA subsidy check, and anything sensitive goes through a licensed agent, never me."
+  ],
+  "privacy_pushback": [
+    "Yeah that's fair — I'm not asking for Social or bank stuff. Just yes or no so we know if you're even in the ballpark.",
+    "Fair enough — nothing private, just a yes or no so we know if you're in the right ballpark."
+  ],
+  "already_covered": [
+    "Yep, sorry — I just need a clear yes or no on this one.",
+    "Right, sorry to double up — just need a clean yes or no here."
+  ],
+  "maybe": [
+    "All good if you're unsure — ballpark yes or no is fine.",
+    "That's alright — even a rough guess, yes or no, works fine."
+  ],
+  "busy_gate": [
+    "No worries — super quick, just yes or no:",
+    "Totally — real quick, just a yes or no and I'll let you go:"
+  ],
+  "frustrated_calls": [
+    "I get it — I'll keep it short. One yes-or-no and I'll get out of your hair.",
+    "Fair — I'll make this fast, one yes-or-no and I'm done."
+  ],
+  "want_hangup": [
+    "No problem. If you wanna bail that's fine — or I can finish in like twenty seconds.",
+    "No worries at all — happy to let you go, or I can wrap this up in about twenty seconds if you'd rather."
+  ]
+}
